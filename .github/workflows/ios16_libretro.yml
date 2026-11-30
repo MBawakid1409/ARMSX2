@@ -1,5 +1,6 @@
 # Builds the ARMSX2 libretro core for iOS arm64 with a lower minimum iOS version
-# (16.0 by default), for loading in RetroArch on older iOS with JIT  (ex.: TrollStore).
+# (16.0 by default), for loading in RetroArch on older iOS with JIT (ex.: TrollStore).
+# Another try after failed upload.
 name: iOS 16 libretro core
 
 on:
