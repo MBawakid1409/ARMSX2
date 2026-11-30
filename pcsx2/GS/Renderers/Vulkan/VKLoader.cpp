@@ -215,7 +215,33 @@ bool Vulkan::LoadVulkanLibrary(Error* error)
 	if (!s_vulkan_library.IsOpen() &&
 		!s_vulkan_library.Open(DynamicLibrary::GetVersionedFilename("MoltenVK").c_str(), error))
 	{
-		return false;
+		// iOS (e.g. inside RetroArch): MoltenVK ships as a framework in the app's
+		// Frameworks folder, or is linked straight into the host executable.
+		// Prefer the host's own copy so instance/device handles stay compatible.
+		static const char* const ios_candidates[] = {
+			"@rpath/MoltenVK.framework/MoltenVK",
+			"@executable_path/Frameworks/MoltenVK.framework/MoltenVK",
+			"@executable_path/MoltenVK.framework/MoltenVK",
+			"@rpath/libMoltenVK.dylib",
+			"@executable_path/Frameworks/libMoltenVK.dylib",
+			"@rpath/vulkan.framework/vulkan",
+			"@executable_path/Frameworks/vulkan.framework/vulkan",
+		};
+		for (const char* candidate : ios_candidates)
+		{
+			if (s_vulkan_library.Open(candidate, nullptr))
+				break;
+		}
+		if (!s_vulkan_library.IsOpen())
+		{
+			// Last resort: symbols already loaded in the process (statically linked MoltenVK).
+			void* self = dlopen(nullptr, RTLD_NOW);
+			if (self && dlsym(self, "vkGetInstanceProcAddr"))
+				s_vulkan_library.Adopt(self);
+		}
+		if (!s_vulkan_library.IsOpen())
+			return false;
+		Error::Clear(error);
 	}
 #else
 #if defined(ARMSX2_USE_ADRENOTOOLS)
