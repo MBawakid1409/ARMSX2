@@ -89,20 +89,21 @@ jobs:
           CORE=$(find build -name "armsx2_libretro*.dylib" -o -name "armsx2_libretro.so" | head -1)
           echo "Built core: $CORE"
           test -n "$CORE"
-          mkdir -p out/modules out/Frameworks/armsx2_libretro.framework
-          # Plain dylib (for RetroArch builds that load cores from RetroArch.app/modules)
-          cp "$CORE" out/modules/armsx2_libretro_ios.dylib
-          # Framework (for RetroArch builds that load cores from RetroArch.app/Frameworks)
-          cp "$CORE" out/Frameworks/armsx2_libretro.framework/armsx2_libretro
-          install_name_tool -id @rpath/armsx2_libretro.framework/armsx2_libretro out/Frameworks/armsx2_libretro.framework/armsx2_libretro
-          cat > out/Frameworks/armsx2_libretro.framework/Info.plist <<PLIST
+          # RetroArch for iOS loads cores from RetroArch.app/Frameworks/<name>.libretro.framework/<name>.libretro
+          FW=out/Frameworks/armsx2.libretro.framework
+          mkdir -p "$FW"
+          cp "$CORE" "$FW/armsx2.libretro"
+          install_name_tool -id @rpath/armsx2.libretro.framework/armsx2.libretro "$FW/armsx2.libretro"
+          cat > "$FW/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
           <dict>
-            <key>CFBundleExecutable</key><string>armsx2_libretro</string>
-            <key>CFBundleIdentifier</key><string>com.libretro.armsx2</string>
-            <key>CFBundleName</key><string>armsx2_libretro</string>
+            <key>CFBundleDevelopmentRegion</key><string>en</string>
+            <key>CFBundleExecutable</key><string>armsx2.libretro</string>
+            <key>CFBundleIdentifier</key><string>com.libretro.RetroArch.armsx2</string>
+            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+            <key>CFBundleName</key><string>armsx2</string>
             <key>CFBundlePackageType</key><string>FMWK</string>
             <key>CFBundleShortVersionString</key><string>1.0</string>
             <key>CFBundleVersion</key><string>1</string>
@@ -111,14 +112,12 @@ jobs:
           </dict>
           </plist>
           PLIST
-          sed -i '' 's/^          //' out/Frameworks/armsx2_libretro.framework/Info.plist
           cp armsx2_libretro.info out/armsx2_libretro.info
           # Ad-hoc sign (TrollStore re-signs everything when the app is installed)
-          codesign -f -s - out/modules/armsx2_libretro_ios.dylib
-          codesign -f -s - out/Frameworks/armsx2_libretro.framework
+          codesign -f -s - "$FW"
           # Report what the binary needs, for troubleshooting
-          echo "--- min OS ---"; vtool -show-build out/modules/armsx2_libretro_ios.dylib | tee out/build-info.txt
-          echo "--- linked libraries ---"; otool -L out/modules/armsx2_libretro_ios.dylib | tee -a out/build-info.txt
+          echo "--- min OS ---"; vtool -show-build "$FW/armsx2.libretro" | tee out/build-info.txt
+          echo "--- linked libraries ---"; otool -L "$FW/armsx2.libretro" | tee -a out/build-info.txt
 
       - name: Upload Core
         uses: actions/upload-artifact@v4
