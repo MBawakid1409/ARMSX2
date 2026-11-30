@@ -1,1 +1,127 @@
+# Builds the ARMSX2 libretro core for iOS arm64 with a lower minimum iOS version
+# (16.0 by default), for loading in RetroArch on older iOS with JIT (ex.: TrollStore).
+name: iOS 16 libretro core
 
+on:
+  workflow_dispatch:
+    inputs:
+      deployment_target:
+        description: Minimum iOS version
+        required: false
+        default: "16.0"
+  push:
+    paths:
+      - ".github/workflows/ios16_libretro.yml"
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 150
+    env:
+      APPLE_DEPLOYMENT_TARGET: ${{ github.event.inputs.deployment_target || '16.0' }}
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+      HOMEBREW_NO_ANALYTICS: 1
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Use Xcode 26.5
+        run: sudo xcode-select -s /Applications/Xcode_26.5.app
+
+      - name: Install Metal Toolchain
+        run: |
+          for i in {1..5}; do
+            if xcrun metal -v; then break; fi
+            xcodebuild -downloadComponent MetalToolchain
+          done
+
+      - name: Install Packages
+        run: |
+          brew install nasm ninja || (brew update && brew install nasm ninja)
+
+      - name: Cache Dependencies
+        id: cache-deps
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.deps
+          key: ios-arm64-${{ env.APPLE_DEPLOYMENT_TARGET }}-deps-${{ hashFiles('.github/workflows/scripts/macos/build-dependencies-embedded.sh') }}
+
+      - name: Build Dependencies
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        run: |
+          APPLE_PLATFORM=ios APPLE_DEPLOYMENT_TARGET="$APPLE_DEPLOYMENT_TARGET" \
+            ./.github/workflows/scripts/macos/build-dependencies-embedded.sh "$GITHUB_WORKSPACE/.deps"
+
+      - name: Configure Core
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_SYSROOT=iphoneos \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_SYSTEM_PROCESSOR=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET="$APPLE_DEPLOYMENT_TARGET" \
+            -DCMAKE_PREFIX_PATH="$GITHUB_WORKSPACE/.deps" \
+            -DCMAKE_FIND_ROOT_PATH="$GITHUB_WORKSPACE/.deps" \
+            -DCMAKE_MACOSX_BUNDLE=OFF \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -DENABLE_LIBRETRO=ON \
+            -DENABLE_QT_UI=OFF \
+            -DENABLE_SDL_FRONTEND=OFF \
+            -DENABLE_GSRUNNER=OFF \
+            -DENABLE_TESTS=OFF \
+            -DENABLE_RECOMPILER_TEST_HOOKS=OFF \
+            -DENABLE_SETCAP=OFF \
+            -DUSE_BACKTRACE=OFF \
+            -DUSE_VULKAN=OFF \
+            -DX11_API=OFF \
+            -DWAYLAND_API=OFF \
+            -DDISABLE_ADVANCE_SIMD=TRUE \
+            -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
+
+      - name: Build Core
+        run: cmake --build build --target pcsx2-libretro --parallel "$(sysctl -n hw.ncpu)"
+
+      - name: Package Core
+        run: |
+          set -e
+          CORE=$(find build -name "armsx2_libretro*.dylib" -o -name "armsx2_libretro.so" | head -1)
+          echo "Built core: $CORE"
+          test -n "$CORE"
+          mkdir -p out/modules out/Frameworks/armsx2_libretro.framework
+          # Plain dylib (for RetroArch builds that load cores from RetroArch.app/modules)
+          cp "$CORE" out/modules/armsx2_libretro_ios.dylib
+          # Framework (for RetroArch builds that load cores from RetroArch.app/Frameworks)
+          cp "$CORE" out/Frameworks/armsx2_libretro.framework/armsx2_libretro
+          install_name_tool -id @rpath/armsx2_libretro.framework/armsx2_libretro out/Frameworks/armsx2_libretro.framework/armsx2_libretro
+          cat > out/Frameworks/armsx2_libretro.framework/Info.plist <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleExecutable</key><string>armsx2_libretro</string>
+            <key>CFBundleIdentifier</key><string>com.libretro.armsx2</string>
+            <key>CFBundleName</key><string>armsx2_libretro</string>
+            <key>CFBundlePackageType</key><string>FMWK</string>
+            <key>CFBundleShortVersionString</key><string>1.0</string>
+            <key>CFBundleVersion</key><string>1</string>
+            <key>MinimumOSVersion</key><string>${APPLE_DEPLOYMENT_TARGET}</string>
+            <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
+          </dict>
+          </plist>
+          PLIST
+          sed -i '' 's/^          //' out/Frameworks/armsx2_libretro.framework/Info.plist
+          cp armsx2_libretro.info out/armsx2_libretro.info
+          # Ad-hoc sign (TrollStore re-signs everything when the app is installed)
+          codesign -f -s - out/modules/armsx2_libretro_ios.dylib
+          codesign -f -s - out/Frameworks/armsx2_libretro.framework
+          # Report what the binary needs, for troubleshooting
+          echo "--- min OS ---"; vtool -show-build out/modules/armsx2_libretro_ios.dylib | tee out/build-info.txt
+          echo "--- linked libraries ---"; otool -L out/modules/armsx2_libretro_ios.dylib | tee -a out/build-info.txt
+
+      - name: Upload Core
+        uses: actions/upload-artifact@v4
+        with:
+          name: armsx2_libretro_ios${{ env.APPLE_DEPLOYMENT_TARGET }}
+          path: out
