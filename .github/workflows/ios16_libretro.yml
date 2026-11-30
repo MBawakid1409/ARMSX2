@@ -1,6 +1,5 @@
 # Builds the ARMSX2 libretro core for iOS arm64 with a lower minimum iOS version
 # (16.0 by default), for loading in RetroArch on older iOS with JIT (ex.: TrollStore).
-# Another try after failed upload.
 name: iOS 16 libretro core
 
 on:
@@ -13,6 +12,7 @@ on:
   push:
     paths:
       - ".github/workflows/ios16_libretro.yml"
+      - "pcsx2/GS/Renderers/Vulkan/VKLoader.cpp"
 
 jobs:
   build:
@@ -54,6 +54,68 @@ jobs:
           APPLE_PLATFORM=ios APPLE_DEPLOYMENT_TARGET="$APPLE_DEPLOYMENT_TARGET" \
             ./.github/workflows/scripts/macos/build-dependencies-embedded.sh "$GITHUB_WORKSPACE/.deps"
 
+      - name: Cache shaderc
+        id: cache-shaderc
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.shaderc
+          key: ios-arm64-${{ env.APPLE_DEPLOYMENT_TARGET }}-shaderc-2025.4-v1-${{ hashFiles('.github/workflows/scripts/common/shaderc-changes-static.patch') }}
+
+      - name: Build shaderc (static, for the Vulkan renderer)
+        if: steps.cache-shaderc.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          SHADERC=2025.4
+          GLSLANG=7a47e2531cb334982b2a2dd8513dca0a3de4373d
+          SPVH=b824a462d4256d720bebb40e78b9eb8f78bbb305
+          SPVT=971a7b6e8d7740035bbff089bbbf9f42951ecfd5
+          PATCHFILE="$GITHUB_WORKSPACE/.github/workflows/scripts/common/shaderc-changes-static.patch"
+          mkdir -p "$RUNNER_TEMP/shaderc-src" && cd "$RUNNER_TEMP/shaderc-src"
+          curl -fsSL -o shaderc.tar.gz "https://github.com/google/shaderc/archive/v$SHADERC/shaderc-$SHADERC.tar.gz"
+          curl -fsSL -o glslang.tar.gz "https://github.com/KhronosGroup/glslang/archive/$GLSLANG.tar.gz"
+          curl -fsSL -o spvh.tar.gz "https://github.com/KhronosGroup/SPIRV-Headers/archive/$SPVH.tar.gz"
+          curl -fsSL -o spvt.tar.gz "https://github.com/KhronosGroup/SPIRV-Tools/archive/$SPVT.tar.gz"
+          shasum -a 256 -c <<SUMS
+          8a89fb6612ace8954470aae004623374a8fc8b7a34a4277bee5527173b064faf  shaderc.tar.gz
+          272d2725b140e09e85b96eecdc59c2e00c1a14cda2301767e1bf3c363a44b931  glslang.tar.gz
+          c693867f10a7760ef1bcf85419d51783586768cc2c601d03841bc6a8b2554b9c  spvh.tar.gz
+          06b0a042f2e121e954badb4fd78c9e2d4bc7ed6087eceb26ab559c23cf94334f  spvt.tar.gz
+          SUMS
+          tar xf shaderc.tar.gz
+          cd "shaderc-$SHADERC/third_party"
+          tar xf ../../glslang.tar.gz && mv "glslang-$GLSLANG" glslang
+          tar xf ../../spvh.tar.gz && mv "SPIRV-Headers-$SPVH" spirv-headers
+          tar xf ../../spvt.tar.gz && mv "SPIRV-Tools-$SPVT" spirv-tools
+          cd ..
+          patch -p1 < "$PATCHFILE"
+          cmake -G Ninja -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_SYSROOT=iphoneos \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_SYSTEM_PROCESSOR=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET="$APPLE_DEPLOYMENT_TARGET" \
+            -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/.shaderc" \
+            -DCMAKE_MACOSX_BUNDLE=OFF \
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DSHADERC_SKIP_TESTS=ON \
+            -DSHADERC_SKIP_EXAMPLES=ON \
+            -DSHADERC_SKIP_COPYRIGHT_CHECK=ON \
+            -DSPIRV_SKIP_EXECUTABLES=ON \
+            -DSPIRV_SKIP_TESTS=ON \
+            -DSPIRV_TOOLS_BUILD_STATIC=ON \
+            -DENABLE_GLSLANG_BINARIES=OFF \
+            -DGLSLANG_TESTS=OFF \
+            -DSKIP_GLSLANG_INSTALL=ON \
+            -DSKIP_SPIRV_TOOLS_INSTALL=ON
+          cmake --build build --parallel "$(sysctl -n hw.ncpu)"
+          cmake --install build
+          echo "--- installed shaderc ---"
+          find "$GITHUB_WORKSPACE/.shaderc" -name "*.a" -o -name "shaderc.h"
+          test -f "$GITHUB_WORKSPACE/.shaderc/lib/libshaderc_combined.a"
+
       - name: Configure Core
         run: |
           cmake -S . -B build -G Ninja \
@@ -63,8 +125,8 @@ jobs:
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DCMAKE_SYSTEM_PROCESSOR=arm64 \
             -DCMAKE_OSX_DEPLOYMENT_TARGET="$APPLE_DEPLOYMENT_TARGET" \
-            -DCMAKE_PREFIX_PATH="$GITHUB_WORKSPACE/.deps" \
-            -DCMAKE_FIND_ROOT_PATH="$GITHUB_WORKSPACE/.deps" \
+            -DCMAKE_PREFIX_PATH="$GITHUB_WORKSPACE/.deps;$GITHUB_WORKSPACE/.shaderc" \
+            -DCMAKE_FIND_ROOT_PATH="$GITHUB_WORKSPACE/.deps;$GITHUB_WORKSPACE/.shaderc" \
             -DCMAKE_MACOSX_BUNDLE=OFF \
             -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
             -DENABLE_LIBRETRO=ON \
@@ -75,11 +137,16 @@ jobs:
             -DENABLE_RECOMPILER_TEST_HOOKS=OFF \
             -DENABLE_SETCAP=OFF \
             -DUSE_BACKTRACE=OFF \
-            -DUSE_VULKAN=OFF \
+            -DUSE_VULKAN=ON \
             -DX11_API=OFF \
             -DWAYLAND_API=OFF \
             -DDISABLE_ADVANCE_SIMD=TRUE \
             -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
+
+      - name: Check Vulkan is enabled
+        run: |
+          grep -E "^(USE_VULKAN|SHADERC_LIBRARY|SHADERC_INCLUDE_DIR)" build/CMakeCache.txt
+          grep -q "SHADERC_LIBRARY:FILEPATH=.*shaderc_combined" build/CMakeCache.txt
 
       - name: Build Core
         run: cmake --build build --target pcsx2-libretro --parallel "$(sysctl -n hw.ncpu)"
