@@ -16,6 +16,10 @@
 
 #include <mutex>
 
+#ifdef __APPLE__
+#include <dlfcn.h>
+#endif
+
 #if defined(ARMSX2_USE_ADRENOTOOLS)
 #include <dlfcn.h>
 #include "common/FileSystem.h"
