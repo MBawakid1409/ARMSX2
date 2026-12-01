@@ -28,6 +28,9 @@
 #include "GS/Renderers/HW/GSDrawLog.h"
 #include "GS/Renderers/HW/GSTextureReplacements.h"
 #include "VMManager.h"
+#if defined(ENABLE_LIBRETRO) && defined(ENABLE_VULKAN)
+#include "GS/Renderers/Vulkan/VKLibretro.h"
+#endif
 
 #ifdef ENABLE_OPENGL
 #include "GS/Renderers/OpenGL/GSDeviceOGL.h"
@@ -145,6 +148,14 @@ static RenderAPI GetAPIForRenderer(GSRendererType renderer)
 
 			// We could end up here if we ever removed a renderer.
 		default:
+#if defined(ENABLE_LIBRETRO) && defined(ENABLE_VULKAN)
+			// libretro: the frontend owns a shared Vulkan context, so the software
+			// renderer (and Auto) must present through Vulkan. Falling back to the
+			// platform preference picks Metal on Apple, whose main-thread dispatches
+			// deadlock against the frontend thread waiting in context negotiation.
+			if (VKLibretro::Active)
+				return RenderAPI::Vulkan;
+#endif
 			return GetAPIForRenderer(GSUtil::GetPreferredRenderer());
 	}
 }
