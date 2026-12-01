@@ -2549,3 +2549,21 @@ RETRO_API size_t retro_get_memory_size(unsigned id)
 {
 	return 0;
 }
+
+// iOS libretro core: the standalone iOS app implements these three in
+// platforms/ios/Runtime/HostImpls.mm (excluded from the core). The core never
+// owns a swapchain (frames go to the frontend via set_image), so no Metal layer
+// is created, and libraries are found by @rpath/@executable_path, not bundle path.
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#include "common/CocoaTools.h"
+#include "common/WindowInfo.h"
+namespace CocoaTools
+{
+	std::optional<std::string> GetBundlePath() { return std::nullopt; }
+	bool CreateMetalLayer(WindowInfo* wi) { return false; }
+	void DestroyMetalLayer(WindowInfo* wi) {}
+} // namespace CocoaTools
+#endif
+#endif
