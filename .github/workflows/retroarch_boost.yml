@@ -1,0 +1,115 @@
+# Builds a RetroArch IPA for TrollStore on iPadOS 16.x:
+#   - official RetroArch nightly for iOS (downloaded from the libretro buildbot)
+#   - with OUR iOS 16 ARMSX2 core swapped in (from the latest successful "iOS 16 libretro core" run)
+#   - re-signed with get-task-allow (for "Open with JIT") and the memory entitlements
+# NOT used: dynamic-codesigning (it makes the app die at launch on iPadOS 16.2).
+name: RetroArch with ARMSX2 and memory entitlements
+
+on:
+  workflow_dispatch:
+    inputs:
+      core_run:
+        description: "Run id of an 'iOS 16 libretro core' run (empty = latest successful)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Get our ARMSX2 core
+        run: |
+          set -euo pipefail
+          run_id="${{ github.event.inputs.core_run }}"
+          if [ -z "$run_id" ]; then
+            run_id=$(gh run list -R "$GITHUB_REPOSITORY" --workflow "iOS 16 libretro core" --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          fi
+          test -n "$run_id" && [ "$run_id" != "null" ]
+          echo "Using core from run $run_id"
+          mkdir -p core && gh run download "$run_id" -R "$GITHUB_REPOSITORY" -n armsx2_libretro_ios16.0 -D core
+          find core -maxdepth 3 | head -20
+          test -f core/Frameworks/armsx2.libretro.framework/armsx2.libretro
+
+      - name: Download RetroArch for iOS
+        run: |
+          set -euo pipefail
+          curl -fSL --retry 3 -o RetroArch.ipa https://buildbot.libretro.com/nightly/apple/ios-arm64/RetroArch.ipa
+          ls -la RetroArch.ipa
+          mkdir -p ipa && unzip -q RetroArch.ipa -d ipa
+          APP=$(ls -d ipa/Payload/*.app | head -1)
+          echo "APP=$APP" >> "$GITHUB_ENV"
+          echo "App: $APP"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "$APP/Info.plist"
+          ls "$APP/Frameworks" | grep -c libretro || true
+          ls "$APP/Frameworks" | grep -i "armsx2\|pcsx2" || echo "(no armsx2 core in the stock app)"
+
+      - name: Swap in our ARMSX2 core
+        run: |
+          set -euo pipefail
+          brew install ldid
+          rm -rf "$APP/Frameworks/armsx2.libretro.framework"
+          ditto core/Frameworks/armsx2.libretro.framework "$APP/Frameworks/armsx2.libretro.framework"
+          ldid -S "$APP/Frameworks/armsx2.libretro.framework/armsx2.libretro"
+          vtool -show-build "$APP/Frameworks/armsx2.libretro.framework/armsx2.libretro" | grep -E "minos|platform"
+          # the core info file (RetroArch's core list) if our run shipped one
+          if [ -f core/armsx2_libretro.info ]; then
+            mkdir -p "$APP/modules" && cp core/armsx2_libretro.info "$APP/modules/" || true
+          fi
+
+      - name: Sign the app with the memory and JIT entitlements
+        run: |
+          set -euo pipefail
+          BIN="$APP/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")"
+          echo "== entitlements the stock app has:"; ldid -e "$BIN" | tee stock-entitlements.xml || true
+          python3 - "$BIN" <<'PY'
+          import plistlib, subprocess, sys
+          binary = sys.argv[1]
+          raw = subprocess.run(['ldid', '-e', binary], capture_output=True).stdout
+          current = plistlib.loads(raw) if raw.strip() else {}
+          current.update({
+              'get-task-allow': True,
+              'com.apple.developer.kernel.increased-memory-limit': True,
+              'com.apple.developer.kernel.extended-virtual-addressing': True,
+          })
+          for forbidden in ('dynamic-codesigning',):   # kills the app on iPadOS 16.2
+              current.pop(forbidden, None)
+          open('ent.plist', 'wb').write(plistlib.dumps(current))
+          print('== entitlements being applied:')
+          print(open('ent.plist').read())
+          PY
+          ldid -Sent.plist "$BIN"
+          echo "== entitlements now:"; ldid -e "$BIN"
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          (cd ipa && zip -qry ../dist/RetroArch-ARMSX2-ios16.ipa Payload)
+          ls -la dist
+
+      - name: Upload (kept 3 days)
+        uses: actions/upload-artifact@v4
+        with:
+          name: RetroArch-ARMSX2-ios16-ipa
+          path: dist/RetroArch-ARMSX2-ios16.ipa
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Upload entitlement report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: entitlement-report
+          path: |
+            stock-entitlements.xml
+            ent.plist
+          if-no-files-found: ignore
