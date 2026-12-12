@@ -196,5 +196,3 @@ jobs:
         with:
           name: armsx2_libretro_ios${{ env.APPLE_DEPLOYMENT_TARGET }}
           path: out
-
-successfully downloaded text file (SHA: ccce47ff95e665bb75c3b3b1ca5a9bd4a83c46ba)
