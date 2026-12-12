@@ -12,6 +12,7 @@ on:
   push:
     paths:
       - ".github/workflows/ios16_libretro.yml"
+      - ".github/workflows/scripts/ios16/perf_probe.py"
       - "pcsx2/GS/Renderers/Vulkan/VKLoader.cpp"
 
 jobs:
@@ -116,6 +117,9 @@ jobs:
           find "$GITHUB_WORKSPACE/.shaderc" -name "*.a" -o -name "shaderc.h"
           test -f "$GITHUB_WORKSPACE/.shaderc/lib/libshaderc_combined.a"
 
+      - name: Add the performance probe (prints @@PERF@@ lines to the RetroArch log)
+        run: python3 .github/workflows/scripts/ios16/perf_probe.py
+
       - name: Configure Core
         run: |
           cmake -S . -B build -G Ninja \
@@ -192,3 +196,5 @@ jobs:
         with:
           name: armsx2_libretro_ios${{ env.APPLE_DEPLOYMENT_TARGET }}
           path: out
+
+successfully downloaded text file (SHA: ccce47ff95e665bb75c3b3b1ca5a9bd4a83c46ba)
