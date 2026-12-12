@@ -13,6 +13,7 @@ on:
     paths:
       - ".github/workflows/ios16_libretro.yml"
       - ".github/workflows/scripts/ios16/perf_probe.py"
+      - ".github/workflows/scripts/ios16/unload_fix.py"
       - "pcsx2/GS/Renderers/Vulkan/VKLoader.cpp"
 
 jobs:
@@ -119,6 +120,9 @@ jobs:
 
       - name: Add the performance probe (prints @@PERF@@ lines to the RetroArch log)
         run: python3 .github/workflows/scripts/ios16/perf_probe.py
+
+      - name: Fix the abort on loading a second game
+        run: python3 .github/workflows/scripts/ios16/unload_fix.py
 
       - name: Configure Core
         run: |
